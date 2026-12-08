@@ -42,7 +42,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "if [ ! -f /tmp/aikin-nested-done ]; then\n  touch /tmp/aikin-nested-done\n  xcodebuild build -project \"$PROJECT_FILE_PATH\" -scheme AiKiNVision -destination 'generic/platform=iOS' -derivedDataPath /tmp/aikin-nested-dd CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO > /tmp/aikin-nested.log 2>&1 || true\n  grep -E 'error:' /tmp/aikin-nested.log | head -30 | while IFS= read -r line; do echo \"::error::$line\"; done\n  grep -E 'BUILD (SUCCEEDED|FAILED)' /tmp/aikin-nested.log | head -2 | while IFS= read -r line; do echo \"::notice::$line\"; done\nfi\n";
+			shellScript = "echo \"::add-matcher::.github/swift-matcher.json\"\necho \"::notice::aikin script phase ran\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
