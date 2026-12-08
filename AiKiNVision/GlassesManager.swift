@@ -58,13 +58,6 @@ final class GlassesManager {
     }
   }
 
-  isolated deinit {
-    registrationTask?.cancel()
-    deviceMonitorTask?.cancel()
-    feedTask?.cancel()
-    deviceSession?.stop()
-  }
-
   func reportError(_ message: String) {
     errorMessage = message
     showError = true
