@@ -1,67 +1,294 @@
-import SwiftUI
-import MWDATCore
+import Foundation
 import MWDATCamera
+import MWDATCore
 import MWDATDisplay
+import Observation
+import UIKit
 
+/// Drives the glasses session: registration, camera stream to the bridge,
+/// and bridge feed text back into the lens.
+@Observable
 @MainActor
-final class GlassesManager: ObservableObject {
-    @Published var status = "Idle"
-    @Published var lensText = ""
-    private var session: DeviceSession?
-    private var stream: Stream?
-    private var lastPost = Date.distantPast
-    private var feedTask: Task<Void, Never>?
+final class GlassesManager {
+  var registrationState: RegistrationState = .unavailable
+  var sessionStateText: String = "idle"
+  var streamStateText: String = "stopped"
+  var displayStateText: String = "stopped"
+  var hasActiveDevice: Bool = false
+  var previewImage: UIImage?
+  var lensText: String = ""
+  var framesSent: Int = 0
+  var bridgeFrameAge: Double?
+  var errorMessage: String = ""
+  var showError: Bool = false
 
-    func register() async {
-        do { try await Wearables.shared.startRegistration(); status = "Registered" }
-        catch { status = "Registration failed: \(error)" }
+  @ObservationIgnored private let wearables: WearablesInterface
+  @ObservationIgnored private let deviceSelector: AutoDeviceSelector
+  @ObservationIgnored private var deviceSession: DeviceSession?
+  @ObservationIgnored private var camera: MWDATCamera.Camera?
+  @ObservationIgnored private var display: Display?
+  @ObservationIgnored private let sessionTokenBag = ListenerTokenBag()
+  @ObservationIgnored private let streamTokenBag = ListenerTokenBag()
+  @ObservationIgnored private let displayTokenBag = ListenerTokenBag()
+  @ObservationIgnored private let decoder = VideoFrameDecoder()
+  @ObservationIgnored private var lastFramePost = Date.distantPast
+  @ObservationIgnored private var feedTask: Task<Void, Never>?
+  @ObservationIgnored private var registrationTask: Task<Void, Never>?
+  @ObservationIgnored private var deviceMonitorTask: Task<Void, Never>?
+  @ObservationIgnored private var lastFeedTimestamp: Double = 0
+  @ObservationIgnored private var displayReady: Bool = false
+
+  init(wearables: WearablesInterface) {
+    self.wearables = wearables
+    self.deviceSelector = AutoDeviceSelector(wearables: wearables)
+    self.registrationState = wearables.registrationState
+
+    registrationTask = Task { [weak self] in
+      guard let self else { return }
+      for await state in wearables.registrationStateStream() {
+        self.registrationState = state
+      }
     }
-    func start() async {
-        let wearables = Wearables.shared
-        do {
-            let granted = try await wearables.requestCameraPermission()
-            guard granted else { status = "Camera permission denied"; return }
-            let s = try wearables.createSession(deviceSelector: AutoDeviceSelector(wearables: wearables))
-            try s.start()
-            for await state in s.stateStream() { if state == .started { break } }
-            session = s
-            let config = StreamConfiguration(resolution: .low, frameRate: 5, codec: .hvc1)
-            let st = try s.addStream(config: config)
-            stream = st
-            status = "Streaming"
-            Task { await consumeFrames(st) }
-            startFeedPolling(s)
-        } catch { status = "Start failed: \(error)" }
+
+    deviceMonitorTask = Task { [weak self] in
+      guard let self else { return }
+      for await deviceId in deviceSelector.activeDeviceStream() {
+        self.hasActiveDevice = deviceId != nil
+      }
     }
-    private func consumeFrames(_ st: Stream) async {
-        for await frame in st.videoFrames {
-            if Date().timeIntervalSince(lastPost) < 1.5 { continue }
-            lastPost = Date()
-            if let img = frame.makeUIImage() { BridgeClient.postFrame(img) }
+  }
+
+  isolated deinit {
+    registrationTask?.cancel()
+    deviceMonitorTask?.cancel()
+    feedTask?.cancel()
+    deviceSession?.stop()
+  }
+
+  func reportError(_ message: String) {
+    errorMessage = message
+    showError = true
+  }
+
+  // MARK: - Registration
+
+  func connectGlasses() {
+    guard registrationState != .registering else { return }
+    Task { @MainActor in
+      do {
+        try await wearables.startRegistration()
+      } catch let error as RegistrationError {
+        reportError(error.description)
+      } catch {
+        reportError(error.localizedDescription)
+      }
+    }
+  }
+
+  // MARK: - Session
+
+  func startSession() {
+    guard deviceSession == nil else { return }
+    do {
+      let session = try wearables.createSession(deviceSelector: deviceSelector)
+      deviceSession = session
+
+      session.statePublisher.listen { [weak self] state in
+        Task { @MainActor in self?.handleSessionState(state) }
+      }.store(in: sessionTokenBag)
+
+      session.errorPublisher.listen { [weak self] error in
+        Task { @MainActor in self?.reportError(error.localizedDescription) }
+      }.store(in: sessionTokenBag)
+
+      sessionStateText = "starting"
+      try session.start()
+    } catch {
+      reportError(error.localizedDescription)
+      cleanupSession()
+    }
+  }
+
+  func endSession() {
+    feedTask?.cancel()
+    feedTask = nil
+    deviceSession?.stop()
+  }
+
+  private func handleSessionState(_ state: DeviceSessionState) {
+    sessionStateText = state.description
+    switch state {
+    case .started:
+      Task { await startCameraAndDisplay() }
+    case .stopped:
+      cleanupSession()
+    default:
+      break
+    }
+  }
+
+  private func cleanupSession() {
+    sessionTokenBag.clear()
+    streamTokenBag.clear()
+    displayTokenBag.clear()
+    deviceSession = nil
+    camera = nil
+    display = nil
+    displayReady = false
+    streamStateText = "stopped"
+    displayStateText = "stopped"
+    feedTask?.cancel()
+    feedTask = nil
+  }
+
+  // MARK: - Camera + Display
+
+  private func startCameraAndDisplay() async {
+    guard let session = deviceSession, session.state == .started else { return }
+
+    // Camera permission first; the request redirects to the Meta AI app.
+    do {
+      if try await wearables.checkPermissionStatus(.camera) != .granted {
+        guard try await wearables.requestPermission(.camera) == .granted else {
+          reportError("Camera permission denied. Grant it in the Meta AI app, then start again.")
+          return
         }
+      }
+    } catch {
+      reportError(error.localizedDescription)
+      return
     }
-    private func startFeedPolling(_ s: DeviceSession) {
-        feedTask?.cancel()
-        feedTask = Task {
-            var shown = ""
-            while !Task.isCancelled {
-                let text = await BridgeClient.fetchFeed()
-                if !text.isEmpty && text != shown {
-                    shown = text
-                    lensText = text
-                    if let display = try? s.addDisplay() {
-                        try? await display.show(Text(text))
-                    }
-                }
-                try? await Task.sleep(nanoseconds: 1_200_000_000)
-            }
+
+    // Display first so status text can land in the lens right away.
+    do {
+      let newDisplay = try session.addDisplay()
+      display = newDisplay
+      newDisplay.statePublisher.listen { [weak self] state in
+        Task { @MainActor in self?.handleDisplayState(state) }
+      }.store(in: displayTokenBag)
+      newDisplay.start()
+    } catch {
+      // Display is optional: Ray-Ban Display glasses have it, others do not.
+      displayStateText = "unavailable"
+    }
+
+    let config = StreamConfiguration(
+      videoCodec: VideoCodec.hvc1,
+      resolution: StreamingResolution.low,
+      frameRate: 24
+    )
+    do {
+      guard let newCamera = try session.addCamera(config: config) else {
+        reportError("Couldn't create the camera. Try again.")
+        return
+      }
+      camera = newCamera
+
+      newCamera.stream.statePublisher.listen { [weak self] state in
+        Task { @MainActor in self?.handleStreamState(state) }
+      }.store(in: streamTokenBag)
+
+      newCamera.stream.videoFramePublisher.listen { [weak self] frame in
+        guard let self else { return }
+        let image = self.decoder.decode(frame.sampleBuffer)
+        Task { @MainActor [weak self] in
+          guard let self, let image else { return }
+          self.previewImage = image
+          if Date().timeIntervalSince(self.lastFramePost) >= 1.5 {
+            self.lastFramePost = Date()
+            BridgeClient.postFrame(image)
+            self.framesSent += 1
+          }
         }
+      }.store(in: streamTokenBag)
+
+      newCamera.stream.errorPublisher.listen { [weak self] error in
+        Task { @MainActor in self?.reportError(error.localizedDescription) }
+      }.store(in: streamTokenBag)
+
+      streamStateText = "starting"
+      newCamera.stream.start()
+      startFeedPolling()
+    } catch {
+      camera = nil
+      reportError(error.localizedDescription)
     }
-    func stop() {
-        feedTask?.cancel()
-        stream = nil
-        session?.stop()
-        session = nil
-        status = "Stopped"
+  }
+
+  private func handleStreamState(_ state: StreamState) {
+    switch state {
+    case .streaming: streamStateText = "streaming"
+    case .starting: streamStateText = "starting"
+    case .waitingForDevice: streamStateText = "waiting for device"
+    case .stopping: streamStateText = "stopping"
+    case .stopped:
+      streamStateText = "stopped"
+      streamTokenBag.clear()
+      camera?.stop()
+      camera = nil
+    case .paused: streamStateText = "paused"
     }
+  }
+
+  private func handleDisplayState(_ state: DisplayState) {
+    switch state {
+    case .starting:
+      displayStateText = "starting"
+    case .started:
+      displayStateText = "started"
+      displayReady = true
+      if !lensText.isEmpty {
+        sendToLens(lensText)
+      } else {
+        sendToLens("AiKiN connected, sir. I can see what you see.")
+      }
+    case .stopping:
+      displayStateText = "stopping"
+      displayReady = false
+    case .stopped:
+      displayStateText = "stopped"
+      displayReady = false
+      displayTokenBag.clear()
+      display = nil
+    }
+  }
+
+  // MARK: - Bridge feed to lens
+
+  private func startFeedPolling() {
+    feedTask?.cancel()
+    feedTask = Task { [weak self] in
+      while !Task.isCancelled {
+        guard let self else { return }
+        if let feed = await BridgeClient.fetchFeed(),
+          let ts = feed.ts, ts != self.lastFeedTimestamp
+        {
+          self.lastFeedTimestamp = ts
+          let text = feed.text ?? ""
+          if !text.isEmpty {
+            self.lensText = text
+            self.sendToLens(text)
+          }
+        }
+        self.bridgeFrameAge = await BridgeClient.fetchStatus()
+        try? await Task.sleep(for: .seconds(1.2))
+      }
+    }
+  }
+
+  private func sendToLens(_ text: String) {
+    guard displayReady, let display else { return }
+    Task {
+      do {
+        try await display.send(
+          FlexBox(direction: .column, spacing: 12) {
+            Text("AiKiN", style: .heading)
+            Text(text, style: .body)
+          }
+        )
+      } catch {
+        reportError("Lens send failed: \(error.localizedDescription)")
+      }
+    }
+  }
 }
