@@ -28,6 +28,24 @@
 		AA00000000000000000000F8 /* AiKiNVision.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AiKiNVision.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		AA00000000000000000000A0 /* Surface build errors as CI annotations */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Surface build errors as CI annotations";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if [ ! -f /tmp/aikin-nested-done ]; then\n  touch /tmp/aikin-nested-done\n  xcodebuild build -project \"$PROJECT_FILE_PATH\" -scheme AiKiNVision -destination 'generic/platform=iOS' -derivedDataPath /tmp/aikin-nested-dd CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO > /tmp/aikin-nested.log 2>&1 || true\n  grep -E 'error:' /tmp/aikin-nested.log | head -30 | while IFS= read -r line; do echo \"::error::$line\"; done\n  grep -E 'BUILD (SUCCEEDED|FAILED)' /tmp/aikin-nested.log | head -2 | while IFS= read -r line; do echo \"::notice::$line\"; done\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXFrameworksBuildPhase section */
 		AA00000000000000000000A2 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
@@ -79,6 +97,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = AA00000000000000000000C2 /* Build configuration list for PBXNativeTarget "AiKiNVision" */;
 			buildPhases = (
+				AA00000000000000000000A0 /* Surface build errors as CI annotations */,
 				AA00000000000000000000A1 /* Sources */,
 				AA00000000000000000000A2 /* Frameworks */,
 				AA00000000000000000000A3 /* Resources */,
