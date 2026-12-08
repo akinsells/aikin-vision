@@ -74,3 +74,5 @@ Option B, Sideloadly (Windows):
 - .github/workflows/build.yml unsigned IPA build.
 
 Build status: cloud build retry after macOS runner capacity cancellations (2026-12-08).
+
+<!-- build trigger 2026-12-08 -->
