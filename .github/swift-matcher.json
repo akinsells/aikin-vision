@@ -1,0 +1,1 @@
+{"problemMatcher":[{"owner":"swift","pattern":[{"column":3,"file":1,"line":2,"message":5,"regexp":"^(.+\\.swift):(\\d+):(\\d+): (error|warning): (.*)$","severity":4}]},{"owner":"xcodebuild","pattern":[{"message":1,"regexp":"^xcodebuild: error: (.*)$","severity":"error"}]}]}
