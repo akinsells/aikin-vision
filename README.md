@@ -72,3 +72,5 @@ Option B, Sideloadly (Windows):
 - AiKiNVision.xcodeproj Xcode project (SPM: meta-wearables-dat-ios 1.1.0,
   products MWDATCore, MWDATCamera, MWDATDisplay).
 - .github/workflows/build.yml unsigned IPA build.
+
+Build status: cloud build retry after macOS runner capacity cancellations (2026-12-08).
