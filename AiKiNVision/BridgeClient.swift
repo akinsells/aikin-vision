@@ -20,7 +20,9 @@ enum BridgeClient {
     return components?.url
   }
 
-  /// POST a JPEG frame to the bridge. Fire and forget.
+  /// POST a JPEG frame to the bridge. Fire and forget, but wrapped in a
+  /// background task assertion so the upload completes even if the app
+  /// has just been backgrounded.
   static func postFrame(_ image: UIImage) {
     guard !bridgeKey.isEmpty, let url = url(path: "/frame"),
       let data = image.jpegData(compressionQuality: 0.6)
@@ -30,7 +32,65 @@ enum BridgeClient {
     request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
     request.httpBody = data
     request.timeoutInterval = 10
-    URLSession.shared.dataTask(with: request).resume()
+    var taskID = UIBackgroundTaskIdentifier.invalid
+    taskID = UIApplication.shared.beginBackgroundTask(withName: "frame-upload") {
+      UIApplication.shared.endBackgroundTask(taskID)
+      taskID = .invalid
+    }
+    URLSession.shared.dataTask(with: request) { _, _, _ in
+      if taskID != .invalid {
+        UIApplication.shared.endBackgroundTask(taskID)
+        taskID = .invalid
+      }
+    }.resume()
+  }
+
+  /// POST one spoken utterance (16 kHz mono WAV) to the bridge.
+  static func postAudio(_ wav: Data) async -> Bool {
+    guard !bridgeKey.isEmpty, let url = url(path: "/audio") else { return false }
+    var request = URLRequest(url: url)
+    request.httpMethod = "POST"
+    request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+    request.httpBody = wav
+    request.timeoutInterval = 20
+    do {
+      let (_, response) = try await URLSession.shared.data(for: request)
+      return (response as? HTTPURLResponse)?.statusCode == 200
+    } catch {
+      return false
+    }
+  }
+
+  struct Reply: Decodable {
+    var id: Double?
+    var ts: Double?
+    var text: String?
+    var audio_ts: Double?
+  }
+
+  /// GET the latest spoken reply (text plus whether audio is attached).
+  static func fetchReply() async -> Reply? {
+    guard !bridgeKey.isEmpty, let url = url(path: "/reply") else { return nil }
+    do {
+      let (data, _) = try await URLSession.shared.data(from: url)
+      return try JSONDecoder().decode(Reply.self, from: data)
+    } catch {
+      return nil
+    }
+  }
+
+  /// GET the latest reply audio (MP3).
+  static func fetchReplyAudio() async -> Data? {
+    guard !bridgeKey.isEmpty, let url = url(path: "/reply.mp3") else { return nil }
+    do {
+      let (data, response) = try await URLSession.shared.data(from: url)
+      guard (response as? HTTPURLResponse)?.statusCode == 200, data.count > 1000 else {
+        return nil
+      }
+      return data
+    } catch {
+      return nil
+    }
   }
 
   struct Feed: Decodable {

@@ -24,6 +24,11 @@ final class GlassesManager {
   var lastErrorText: String = ""
   var errorMessage: String = ""
   var showError: Bool = false
+  var streamRestarts: Int = 0
+  var backgroundStateText: String = "foreground"
+  var voiceStateText: String = "off"
+  var handsFreeVoice: Bool = false
+  var lastReplyText: String = ""
 
   @ObservationIgnored private let wearables: WearablesInterface
   @ObservationIgnored private let deviceSelector: AutoDeviceSelector
@@ -40,6 +45,14 @@ final class GlassesManager {
   @ObservationIgnored private var deviceMonitorTask: Task<Void, Never>?
   @ObservationIgnored private var lastFeedTimestamp: Double = 0
   @ObservationIgnored private var displayReady: Bool = false
+  @ObservationIgnored private var wantStreaming = false
+  @ObservationIgnored private var restartTask: Task<Void, Never>?
+  @ObservationIgnored private var watchdogTask: Task<Void, Never>?
+  @ObservationIgnored private var lastFrameAt = Date.distantPast
+  @ObservationIgnored private var restartAttempt = 0
+  @ObservationIgnored private var lastReplyId: Double = 0
+  @ObservationIgnored private let voiceEngine = VoiceEngine()
+  @ObservationIgnored private var backgroundAssertion: UIBackgroundTaskIdentifier = .invalid
 
   init(wearables: WearablesInterface) {
     self.wearables = wearables
@@ -57,6 +70,18 @@ final class GlassesManager {
       guard let self else { return }
       for await deviceId in deviceSelector.activeDeviceStream() {
         self.hasActiveDevice = deviceId != nil
+      }
+    }
+
+    voiceEngine.onStateChange = { [weak self] state in
+      Task { @MainActor in self?.voiceStateText = state }
+    }
+    voiceEngine.onUtterance = { [weak self] wav in
+      Task { @MainActor in
+        guard let self else { return }
+        let ok = await BridgeClient.postAudio(wav)
+        self.voiceStateText = ok ? "sent, thinking" : "send failed, try again"
+        if ok { self.sendToLens("Heard you, sir. One moment.") }
       }
     }
   }
@@ -90,7 +115,10 @@ final class GlassesManager {
     guard deviceSession == nil else { return }
     framesReceived = 0
     framesSent = 0
+    streamRestarts = 0
+    restartAttempt = 0
     lastErrorText = ""
+    wantStreaming = true
     do {
       let session = try wearables.createSession(deviceSelector: deviceSelector)
       deviceSession = session
@@ -100,7 +128,13 @@ final class GlassesManager {
       }.store(in: sessionTokenBag)
 
       session.errorPublisher.listen { [weak self] error in
-        Task { @MainActor in self?.reportError(error.localizedDescription) }
+        Task { @MainActor in
+          guard let self else { return }
+          // Never modal for session/stream errors: backgrounding triggers
+          // these while frames keep flowing. Log sticky, restart quietly.
+          self.lastErrorText = error.localizedDescription
+          self.scheduleStreamRestart(reason: error.localizedDescription)
+        }
       }.store(in: sessionTokenBag)
 
       sessionStateText = "starting"
@@ -112,9 +146,94 @@ final class GlassesManager {
   }
 
   func endSession() {
+    wantStreaming = false
+    endBackgroundAssertion()
+    restartTask?.cancel()
+    restartTask = nil
+    watchdogTask?.cancel()
+    watchdogTask = nil
     feedTask?.cancel()
     feedTask = nil
     deviceSession?.stop()
+  }
+
+  // MARK: - Background streaming
+
+  /// The stream must survive leaving the app: DAT rides Bluetooth, and
+  /// the audio + bluetooth background modes keep the process alive. A
+  /// background task assertion, renewed on expiry, covers the gaps.
+  func scenePhaseChanged(isBackground: Bool) {
+    if isBackground {
+      backgroundStateText = wantStreaming ? "Streaming in background" : "background"
+      beginBackgroundAssertion()
+    } else {
+      backgroundStateText = "foreground"
+      Task { @MainActor in
+        bridgeFrameAge = await BridgeClient.fetchStatus()
+      }
+    }
+  }
+
+  private func beginBackgroundAssertion() {
+    guard backgroundAssertion == .invalid else { return }
+    backgroundAssertion = UIApplication.shared.beginBackgroundTask(
+      withName: "vision-stream"
+    ) { [weak self] in
+      Task { @MainActor in
+        guard let self else { return }
+        if self.backgroundAssertion != .invalid {
+          UIApplication.shared.endBackgroundTask(self.backgroundAssertion)
+          self.backgroundAssertion = .invalid
+        }
+        if self.wantStreaming {
+          self.beginBackgroundAssertion()
+        }
+      }
+    }
+  }
+
+  private func endBackgroundAssertion() {
+    if backgroundAssertion != .invalid {
+      UIApplication.shared.endBackgroundTask(backgroundAssertion)
+      backgroundAssertion = .invalid
+    }
+  }
+
+  // MARK: - Voice loop
+
+  func setHandsFreeVoice(_ enabled: Bool) {
+    handsFreeVoice = enabled
+    Task { @MainActor in
+      if enabled {
+        guard await voiceEngine.requestPermission() else {
+          voiceStateText = "mic permission denied"
+          handsFreeVoice = false
+          return
+        }
+        voiceEngine.start(handsFree: true)
+      } else {
+        voiceEngine.stop()
+      }
+    }
+  }
+
+  func beginPushToTalk() {
+    Task { @MainActor in
+      guard await voiceEngine.requestPermission() else {
+        voiceStateText = "mic permission denied"
+        return
+      }
+      voiceEngine.start(handsFree: handsFreeVoice)
+      voiceEngine.beginPushToTalk()
+    }
+  }
+
+  func endPushToTalk() {
+    voiceEngine.endPushToTalk()
+    if !handsFreeVoice {
+      // Leave the engine warm briefly so the reply can play, then idle.
+      voiceStateText = "sent, thinking"
+    }
   }
 
   private func handleSessionState(_ state: DeviceSessionState) {
@@ -130,6 +249,12 @@ final class GlassesManager {
   }
 
   private func cleanupSession() {
+    wantStreaming = false
+    endBackgroundAssertion()
+    restartTask?.cancel()
+    restartTask = nil
+    watchdogTask?.cancel()
+    watchdogTask = nil
     sessionTokenBag.clear()
     streamTokenBag.clear()
     displayTokenBag.clear()
@@ -179,18 +304,27 @@ final class GlassesManager {
       displayStateText = "unavailable"
     }
 
+    startCamera()
+    startFeedPolling()
+    startWatchdog()
+  }
+
+  private func startCamera() {
+    guard let session = deviceSession, session.state == .started, camera == nil else { return }
+
     // Bluetooth Classic transport (see Info.plist): raw codec like Meta's
-    // CameraAccess sample, low resolution, modest frame rate. The bridge
-    // only needs about one frame every 1.5 s, so this keeps the Bluetooth
-    // link comfortably inside its bandwidth.
+    // CameraAccess sample, low resolution. Stream at 5 fps (lowest rate
+    // we trust the SDK to accept) and throttle bridge sends to one frame
+    // per second: less Bluetooth traffic and battery drain, and the
+    // bridge frame age hovering around a second is fine.
     let config = StreamConfiguration(
       videoCodec: VideoCodec.raw,
       resolution: StreamingResolution.low,
-      frameRate: 15
+      frameRate: 5
     )
     do {
       guard let newCamera = try session.addCamera(config: config) else {
-        reportError("Couldn't create the camera. Try again.")
+        scheduleStreamRestart(reason: "camera creation returned nil")
         return
       }
       camera = newCamera
@@ -209,9 +343,10 @@ final class GlassesManager {
           // decode: received > 0 with sent == 0 means decode is the problem,
           // received == 0 means the stream itself never started.
           self.framesReceived += 1
+          self.lastFrameAt = Date()
           guard let image else { return }
           self.previewImage = image
-          if Date().timeIntervalSince(self.lastFramePost) >= 1.5 {
+          if Date().timeIntervalSince(self.lastFramePost) >= 1.0 {
             self.lastFramePost = Date()
             BridgeClient.postFrame(image)
             self.framesSent += 1
@@ -220,21 +355,79 @@ final class GlassesManager {
       }.store(in: streamTokenBag)
 
       newCamera.stream.errorPublisher.listen { [weak self] error in
-        Task { @MainActor in self?.reportError(error.localizedDescription) }
+        Task { @MainActor in
+          guard let self else { return }
+          // Stream errors are recoverable: log sticky, restart, and only
+          // alert if restarts keep failing (handled in the restart path).
+          self.lastErrorText = error.localizedDescription
+          self.scheduleStreamRestart(reason: error.localizedDescription)
+        }
       }.store(in: streamTokenBag)
 
       streamStateText = "starting"
       newCamera.stream.start()
-      startFeedPolling()
     } catch {
       camera = nil
-      reportError(error.localizedDescription)
+      lastErrorText = error.localizedDescription
+      scheduleStreamRestart(reason: error.localizedDescription)
+    }
+  }
+
+  // MARK: - Stream auto-restart
+
+  /// The DAT stream can die mid-session ("Critical error, the stream
+  /// should end"). While the user wants streaming, rebuild the camera
+  /// with backoff instead of leaving a dead session on screen.
+  private func scheduleStreamRestart(reason: String) {
+    guard wantStreaming, deviceSession?.state == .started else { return }
+    guard restartTask == nil else { return }
+    restartAttempt += 1
+    let delays: [Double] = [2, 5, 10, 20, 30]
+    let delay = delays[min(restartAttempt - 1, delays.count - 1)]
+    streamStateText = "restarting (\(restartAttempt))"
+    restartTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(delay))
+      guard let self, !Task.isCancelled, self.wantStreaming else { return }
+      self.restartTask = nil
+      self.streamTokenBag.clear()
+      self.camera?.stop()
+      self.camera = nil
+      self.streamRestarts += 1
+      if self.restartAttempt >= 6 {
+        self.reportError("Camera stream keeps failing (\(reason)). End the session and start again.")
+        return
+      }
+      self.startCamera()
+    }
+  }
+
+  /// If frames stop arriving while the stream claims to be up, restart it.
+  private func startWatchdog() {
+    watchdogTask?.cancel()
+    watchdogTask = Task { @MainActor [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(5))
+        guard let self, self.wantStreaming, self.camera != nil else { continue }
+        if self.streamStateText == "streaming",
+          Date().timeIntervalSince(self.lastFrameAt) > 12
+        {
+          self.lastErrorText = "Frames stalled; restarting stream."
+          self.scheduleStreamRestart(reason: "frame stall")
+        }
+      }
     }
   }
 
   private func handleStreamState(_ state: StreamState) {
     switch state {
-    case .streaming: streamStateText = "streaming"
+    case .streaming:
+      streamStateText = "streaming"
+      lastFrameAt = Date()
+      if restartAttempt > 0 {
+        restartAttempt = 0
+        lastErrorText = ""
+        sendToLens("Camera recovered, sir.")
+      }
     case .starting: streamStateText = "starting"
     case .waitingForDevice: streamStateText = "waiting for device"
     case .stopping: streamStateText = "stopping"
@@ -243,6 +436,9 @@ final class GlassesManager {
       streamTokenBag.clear()
       camera?.stop()
       camera = nil
+      if wantStreaming {
+        scheduleStreamRestart(reason: "stream stopped")
+      }
     case .paused: streamStateText = "paused"
     }
   }
@@ -288,6 +484,19 @@ final class GlassesManager {
           }
         }
         self.bridgeFrameAge = await BridgeClient.fetchStatus()
+        if let reply = await BridgeClient.fetchReply(),
+          let replyId = reply.id, replyId != self.lastReplyId,
+          let text = reply.text, !text.isEmpty
+        {
+          self.lastReplyId = replyId
+          self.lastReplyText = text
+          self.lensText = text
+          self.sendToLens(text)
+          self.voiceStateText = self.handsFreeVoice ? "listening" : "ready"
+          if reply.audio_ts != nil, let audio = await BridgeClient.fetchReplyAudio() {
+            self.voiceEngine.playReply(audio)
+          }
+        }
         try? await Task.sleep(for: .seconds(1.2))
       }
     }

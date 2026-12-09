@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
   var manager: GlassesManager
+  @Environment(\.scenePhase) private var scenePhase
 
   @AppStorage("bridgeKey") private var bridgeKey: String = ""
   @AppStorage("bridgeBase") private var bridgeBase: String = "https://vision.smarternotharder.ai"
@@ -16,6 +17,7 @@ struct ContentView: View {
           LabeledContent("Camera stream", value: manager.streamStateText)
           LabeledContent("Camera permission", value: manager.cameraPermissionText)
           LabeledContent("Lens display", value: manager.displayStateText)
+          LabeledContent("App state", value: manager.backgroundStateText)
           Button("Connect glasses") { manager.connectGlasses() }
           Button("Start vision session") { manager.startSession() }
           Button("End session", role: .destructive) { manager.endSession() }
@@ -33,6 +35,7 @@ struct ContentView: View {
           }
           LabeledContent("Frames received", value: "\(manager.framesReceived)")
           LabeledContent("Frames sent", value: "\(manager.framesSent)")
+          LabeledContent("Stream restarts", value: "\(manager.streamRestarts)")
           if let age = manager.bridgeFrameAge {
             LabeledContent("Bridge frame age", value: String(format: "%.1f s", age))
           }
@@ -43,6 +46,33 @@ struct ContentView: View {
             Text(manager.lastErrorText)
               .foregroundStyle(.red)
           }
+        }
+
+        Section("Talk to AiKiN") {
+          LabeledContent("Voice", value: manager.voiceStateText)
+          Toggle("Hands-free listening", isOn: Binding(
+            get: { manager.handsFreeVoice },
+            set: { manager.setHandsFreeVoice($0) }
+          ))
+          Button("Hold to talk") {}
+            .onLongPressGesture(
+              minimumDuration: 0.15,
+              pressing: { pressing in
+                if pressing {
+                  manager.beginPushToTalk()
+                } else {
+                  manager.endPushToTalk()
+                }
+              },
+              perform: {}
+            )
+          if !manager.lastReplyText.isEmpty {
+            Text(manager.lastReplyText)
+              .font(.callout)
+          }
+          Text("Hands-free: just speak, pause, and AiKiN answers in your lens and out loud. Or hold the button and talk. On a live Muse call, the call owns the mic: this pauses and resumes after, and the camera keeps streaming either way.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
         }
 
         Section("In your lens") {
@@ -63,6 +93,9 @@ struct ContentView: View {
         }
       }
       .navigationTitle("AiKiN Vision")
+      .onChange(of: scenePhase) { _, phase in
+        manager.scenePhaseChanged(isBackground: phase == .background)
+      }
       .alert("Something went wrong", isPresented: Bindable(manager).showError) {
         Button("OK") { manager.showError = false }
       } message: {
