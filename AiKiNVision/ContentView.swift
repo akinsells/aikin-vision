@@ -14,6 +14,7 @@ struct ContentView: View {
           LabeledContent("Device active", value: manager.hasActiveDevice ? "yes" : "no")
           LabeledContent("Session", value: manager.sessionStateText)
           LabeledContent("Camera stream", value: manager.streamStateText)
+          LabeledContent("Camera permission", value: manager.cameraPermissionText)
           LabeledContent("Lens display", value: manager.displayStateText)
           Button("Connect glasses") { manager.connectGlasses() }
           Button("Start vision session") { manager.startSession() }
@@ -30,9 +31,17 @@ struct ContentView: View {
             Text("No frames yet. Start a session with the glasses on.")
               .foregroundStyle(.secondary)
           }
+          LabeledContent("Frames received", value: "\(manager.framesReceived)")
           LabeledContent("Frames sent", value: "\(manager.framesSent)")
           if let age = manager.bridgeFrameAge {
             LabeledContent("Bridge frame age", value: String(format: "%.1f s", age))
+          }
+        }
+
+        if !manager.lastErrorText.isEmpty {
+          Section("Last error") {
+            Text(manager.lastErrorText)
+              .foregroundStyle(.red)
           }
         }
 

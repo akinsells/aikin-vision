@@ -17,8 +17,11 @@ final class GlassesManager {
   var hasActiveDevice: Bool = false
   var previewImage: UIImage?
   var lensText: String = ""
+  var framesReceived: Int = 0
   var framesSent: Int = 0
   var bridgeFrameAge: Double?
+  var cameraPermissionText: String = "not checked"
+  var lastErrorText: String = ""
   var errorMessage: String = ""
   var showError: Bool = false
 
@@ -59,6 +62,9 @@ final class GlassesManager {
   }
 
   func reportError(_ message: String) {
+    // Keep a sticky copy on screen: an alert the user dismisses takes the
+    // only diagnostic with it, and a screenshot must show the failure.
+    lastErrorText = message
     errorMessage = message
     showError = true
   }
@@ -82,6 +88,9 @@ final class GlassesManager {
 
   func startSession() {
     guard deviceSession == nil else { return }
+    framesReceived = 0
+    framesSent = 0
+    lastErrorText = ""
     do {
       let session = try wearables.createSession(deviceSelector: deviceSelector)
       deviceSession = session
@@ -141,13 +150,18 @@ final class GlassesManager {
 
     // Camera permission first; the request redirects to the Meta AI app.
     do {
-      if try await wearables.checkPermissionStatus(.camera) != .granted {
-        guard try await wearables.requestPermission(.camera) == .granted else {
+      let status = try await wearables.checkPermissionStatus(.camera)
+      cameraPermissionText = "\(status)"
+      if status != .granted {
+        let result = try await wearables.requestPermission(.camera)
+        cameraPermissionText = "\(result)"
+        guard result == .granted else {
           reportError("Camera permission denied. Grant it in the Meta AI app, then start again.")
           return
         }
       }
     } catch {
+      cameraPermissionText = "check failed"
       reportError(error.localizedDescription)
       return
     }
@@ -165,10 +179,14 @@ final class GlassesManager {
       displayStateText = "unavailable"
     }
 
+    // Bluetooth Classic transport (see Info.plist): raw codec like Meta's
+    // CameraAccess sample, low resolution, modest frame rate. The bridge
+    // only needs about one frame every 1.5 s, so this keeps the Bluetooth
+    // link comfortably inside its bandwidth.
     let config = StreamConfiguration(
-      videoCodec: VideoCodec.hvc1,
+      videoCodec: VideoCodec.raw,
       resolution: StreamingResolution.low,
-      frameRate: 24
+      frameRate: 15
     )
     do {
       guard let newCamera = try session.addCamera(config: config) else {
@@ -183,9 +201,15 @@ final class GlassesManager {
 
       newCamera.stream.videoFramePublisher.listen { [weak self] frame in
         guard let self else { return }
-        let image = self.decoder.decode(frame.sampleBuffer)
+        // Raw frames render directly; the HEVC decoder stays as a fallback.
+        let image = frame.makeUIImage() ?? self.decoder.decode(frame.sampleBuffer)
         Task { @MainActor [weak self] in
-          guard let self, let image else { return }
+          guard let self else { return }
+          // Count every frame the stream delivers, even one that fails to
+          // decode: received > 0 with sent == 0 means decode is the problem,
+          // received == 0 means the stream itself never started.
+          self.framesReceived += 1
+          guard let image else { return }
           self.previewImage = image
           if Date().timeIntervalSince(self.lastFramePost) >= 1.5 {
             self.lastFramePost = Date()
