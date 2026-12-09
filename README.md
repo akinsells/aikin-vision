@@ -80,3 +80,5 @@ Build status: cloud build retry after macOS runner capacity cancellations (2026-
 Build retry 2 after runner capacity cancellation (2026-12-08).
 
 Build retry 3 after runner capacity cancellation (2026-12-08).
+
+Final clean build retry (2026-12-08).
