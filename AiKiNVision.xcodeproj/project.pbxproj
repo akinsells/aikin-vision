@@ -12,7 +12,7 @@
 		AA00000000000000000000B3 /* GlassesManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000F3 /* GlassesManager.swift */; };
 		AA00000000000000000000B4 /* BridgeClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000F4 /* BridgeClient.swift */; };
 		AA00000000000000000000B5 /* VideoFrameDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000F5 /* VideoFrameDecoder.swift */; };
-		AA00000000000000000000B6 /* VoiceEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000F6 /* VoiceEngine.swift */; };
+		AA00000000000000000000B9 /* VoiceEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000F9 /* VoiceEngine.swift */; };
 		AA00000000000000000000B6 /* MWDATCore in Frameworks */ = {isa = PBXBuildFile; productRef = AA00000000000000000000D1 /* MWDATCore */; };
 		AA00000000000000000000B7 /* MWDATCamera in Frameworks */ = {isa = PBXBuildFile; productRef = AA00000000000000000000D2 /* MWDATCamera */; };
 		AA00000000000000000000B8 /* MWDATDisplay in Frameworks */ = {isa = PBXBuildFile; productRef = AA00000000000000000000D3 /* MWDATDisplay */; };
@@ -24,7 +24,7 @@
 		AA00000000000000000000F3 /* GlassesManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassesManager.swift; sourceTree = "<group>"; };
 		AA00000000000000000000F4 /* BridgeClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BridgeClient.swift; sourceTree = "<group>"; };
 		AA00000000000000000000F5 /* VideoFrameDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoFrameDecoder.swift; sourceTree = "<group>"; };
-		AA00000000000000000000F6 /* VoiceEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceEngine.swift; sourceTree = "<group>"; };
+		AA00000000000000000000F9 /* VoiceEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceEngine.swift; sourceTree = "<group>"; };
 		AA00000000000000000000F6 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA00000000000000000000F7 /* AiKiNVision.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AiKiNVision.entitlements; sourceTree = "<group>"; };
 		AA00000000000000000000F8 /* AiKiNVision.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AiKiNVision.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -60,7 +60,7 @@
 				AA00000000000000000000F3 /* GlassesManager.swift */,
 				AA00000000000000000000F4 /* BridgeClient.swift */,
 				AA00000000000000000000F5 /* VideoFrameDecoder.swift */,
-				AA00000000000000000000F6 /* VoiceEngine.swift */,
+				AA00000000000000000000F9 /* VoiceEngine.swift */,
 				AA00000000000000000000F6 /* Info.plist */,
 				AA00000000000000000000F7 /* AiKiNVision.entitlements */,
 			);
@@ -156,7 +156,7 @@
 				AA00000000000000000000B3 /* GlassesManager.swift in Sources */,
 				AA00000000000000000000B4 /* BridgeClient.swift in Sources */,
 				AA00000000000000000000B5 /* VideoFrameDecoder.swift in Sources */,
-				AA00000000000000000000B6 /* VoiceEngine.swift in Sources */,
+				AA00000000000000000000B9 /* VoiceEngine.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -214,7 +214,7 @@
 				CLIENT_TOKEN = "";
 				CODE_SIGN_ENTITLEMENTS = AiKiNVision/AiKiNVision.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -243,7 +243,7 @@
 				CLIENT_TOKEN = "";
 				CODE_SIGN_ENTITLEMENTS = AiKiNVision/AiKiNVision.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
