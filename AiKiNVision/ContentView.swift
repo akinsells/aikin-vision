@@ -6,6 +6,8 @@ struct ContentView: View {
 
   @AppStorage("bridgeKey") private var bridgeKey: String = ""
   @AppStorage("bridgeBase") private var bridgeBase: String = "https://vision.smarternotharder.ai"
+  @AppStorage("sendFps") private var sendFps: Int = 1
+  @AppStorage("showCameraInLens") private var showCameraInLens: Bool = true
 
   var body: some View {
     NavigationStack {
@@ -77,6 +79,19 @@ struct ContentView: View {
 
         Section("In your lens") {
           Text(manager.lensText.isEmpty ? "Nothing yet." : manager.lensText)
+        }
+
+        Section("Stream settings") {
+          Picker("Frames to AiKiN per second", selection: $sendFps) {
+            Text("1").tag(1)
+            Text("2").tag(2)
+            Text("5").tag(5)
+            Text("15").tag(15)
+          }
+          Toggle("Show camera in lens", isOn: $showCameraInLens)
+          Text("Lower is gentler on Bluetooth and battery. Changes apply right away, no restart needed.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
         }
 
         Section("Bridge settings") {

@@ -346,10 +346,12 @@ final class GlassesManager {
           self.lastFrameAt = Date()
           guard let image else { return }
           self.previewImage = image
-          if Date().timeIntervalSince(self.lastFramePost) >= 1.0 {
+          let fps = max(1, UserDefaults.standard.integer(forKey: "sendFps"))
+          if Date().timeIntervalSince(self.lastFramePost) >= 1.0 / Double(fps) {
             self.lastFramePost = Date()
             BridgeClient.postFrame(image)
             self.framesSent += 1
+            self.sendFrameToLens(image)
           }
         }
       }.store(in: streamTokenBag)
@@ -504,17 +506,77 @@ final class GlassesManager {
 
   private func sendToLens(_ text: String) {
     guard displayReady, let display else { return }
+    let showCamera = UserDefaults.standard.object(forKey: "showCameraInLens") as? Bool ?? true
+    let thumb = showCamera ? previewImage.flatMap { Self.lensThumbnail($0) } : nil
+    Task {
+      do {
+        if let thumb {
+          try await display.send(
+            FlexBox(direction: .column, spacing: 12) {
+              Image(image: thumb, sizePreset: .fill, cornerRadius: .medium)
+              Text("AiKiN", style: .heading)
+              Text(text, style: .body)
+            }
+          )
+        } else {
+          try await display.send(
+            FlexBox(direction: .column, spacing: 12) {
+              Text("AiKiN", style: .heading)
+              Text(text, style: .body)
+            }
+          )
+        }
+      } catch {
+        // Image path failed: fall back to text-only so the lens never
+        // goes dark because of a picture.
+        do {
+          try await display.send(
+            FlexBox(direction: .column, spacing: 12) {
+              Text("AiKiN", style: .heading)
+              Text(text, style: .body)
+            }
+          )
+        } catch {
+          lastErrorText = "Lens send failed: \(error.localizedDescription)"
+        }
+      }
+    }
+  }
+
+  /// Refresh the lens picture at the send cadence, keeping the current
+  /// lens text underneath it.
+  private func sendFrameToLens(_ image: UIImage) {
+    let showCamera = UserDefaults.standard.object(forKey: "showCameraInLens") as? Bool ?? true
+    guard showCamera, displayReady, let display,
+      let thumb = Self.lensThumbnail(image)
+    else { return }
+    let text = lensText.isEmpty ? "AiKiN connected, sir. I can see what you see." : lensText
     Task {
       do {
         try await display.send(
           FlexBox(direction: .column, spacing: 12) {
+            Image(image: thumb, sizePreset: .fill, cornerRadius: .medium)
             Text("AiKiN", style: .heading)
             Text(text, style: .body)
           }
         )
       } catch {
-        reportError("Lens send failed: \(error.localizedDescription)")
+        // Keep the text path alive; the next text update retries.
+        lastErrorText = "Lens image failed: \(error.localizedDescription)"
       }
+    }
+  }
+
+  /// Downscale for the lens: small payload over Bluetooth, plenty for a
+  /// glanceable view.
+  private static func lensThumbnail(_ image: UIImage) -> UIImage? {
+    let maxWidth: CGFloat = 320
+    guard image.size.width > maxWidth else { return image }
+    let scale = maxWidth / image.size.width
+    let size = CGSize(width: maxWidth, height: image.size.height * scale)
+    let renderer = UIGraphicsImageRenderer(size: size)
+    return renderer.image { _ in
+      image.draw(in: CGRect(origin: .zero, size: size))
     }
   }
 }
