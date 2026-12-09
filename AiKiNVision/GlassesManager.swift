@@ -35,12 +35,13 @@ final class GlassesManager {
   @ObservationIgnored private var deviceSession: DeviceSession?
   @ObservationIgnored private var camera: MWDATCamera.Camera?
   @ObservationIgnored private var display: Display?
-  @ObservationIgnored private let sessionTokenBag = ListenerTokenBag()
-  @ObservationIgnored private let streamTokenBag = ListenerTokenBag()
-  @ObservationIgnored private let displayTokenBag = ListenerTokenBag()
+  @ObservationIgnored private var sessionTokenBag = ListenerTokenBag()
+  @ObservationIgnored private var streamTokenBag = ListenerTokenBag()
+  @ObservationIgnored private var displayTokenBag = ListenerTokenBag()
   @ObservationIgnored private let decoder = VideoFrameDecoder()
   @ObservationIgnored private var lastFramePost = Date.distantPast
   @ObservationIgnored private var feedTask: Task<Void, Never>?
+  @ObservationIgnored private var sessionErrorTask: Task<Void, Never>?
   @ObservationIgnored private var registrationTask: Task<Void, Never>?
   @ObservationIgnored private var deviceMonitorTask: Task<Void, Never>?
   @ObservationIgnored private var lastFeedTimestamp: Double = 0
@@ -127,15 +128,15 @@ final class GlassesManager {
         Task { @MainActor in self?.handleSessionState(state) }
       }.store(in: sessionTokenBag)
 
-      session.errorPublisher.listen { [weak self] error in
-        Task { @MainActor in
+      sessionErrorTask = Task { [weak self] in
+        for await error in session.errorStream() {
           guard let self else { return }
           // Never modal for session/stream errors: backgrounding triggers
           // these while frames keep flowing. Log sticky, restart quietly.
           self.lastErrorText = error.localizedDescription
           self.scheduleStreamRestart(reason: error.localizedDescription)
         }
-      }.store(in: sessionTokenBag)
+      }
 
       sessionStateText = "starting"
       try session.start()
@@ -255,9 +256,11 @@ final class GlassesManager {
     restartTask = nil
     watchdogTask?.cancel()
     watchdogTask = nil
-    sessionTokenBag.clear()
-    streamTokenBag.clear()
-    displayTokenBag.clear()
+    sessionErrorTask?.cancel()
+    sessionErrorTask = nil
+    sessionTokenBag = ListenerTokenBag()
+    streamTokenBag = ListenerTokenBag()
+    displayTokenBag = ListenerTokenBag()
     deviceSession = nil
     camera = nil
     display = nil
@@ -391,7 +394,7 @@ final class GlassesManager {
       try? await Task.sleep(for: .seconds(delay))
       guard let self, !Task.isCancelled, self.wantStreaming else { return }
       self.restartTask = nil
-      self.streamTokenBag.clear()
+      self.streamTokenBag = ListenerTokenBag()
       self.camera?.stop()
       self.camera = nil
       self.streamRestarts += 1
@@ -435,7 +438,7 @@ final class GlassesManager {
     case .stopping: streamStateText = "stopping"
     case .stopped:
       streamStateText = "stopped"
-      streamTokenBag.clear()
+      streamTokenBag = ListenerTokenBag()
       camera?.stop()
       camera = nil
       if wantStreaming {
@@ -463,7 +466,7 @@ final class GlassesManager {
     case .stopped:
       displayStateText = "stopped"
       displayReady = false
-      displayTokenBag.clear()
+      displayTokenBag = ListenerTokenBag()
       display = nil
     }
   }
