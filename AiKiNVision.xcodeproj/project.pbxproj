@@ -28,24 +28,6 @@
 		AA00000000000000000000F8 /* AiKiNVision.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AiKiNVision.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
-/* Begin PBXShellScriptBuildPhase section */
-		AA00000000000000000000A0 /* Surface build errors as CI annotations */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputPaths = (
-			);
-			name = "Surface build errors as CI annotations";
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "echo \"::add-matcher::.github/swift-matcher.json\"\necho \"::notice::aikin script phase ran\"\n";
-		};
-/* End PBXShellScriptBuildPhase section */
-
 /* Begin PBXFrameworksBuildPhase section */
 		AA00000000000000000000A2 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
@@ -97,7 +79,6 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = AA00000000000000000000C2 /* Build configuration list for PBXNativeTarget "AiKiNVision" */;
 			buildPhases = (
-				AA00000000000000000000A0 /* Surface build errors as CI annotations */,
 				AA00000000000000000000A1 /* Sources */,
 				AA00000000000000000000A2 /* Frameworks */,
 				AA00000000000000000000A3 /* Resources */,
