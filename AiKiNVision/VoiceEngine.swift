@@ -37,7 +37,10 @@ final class VoiceEngine: NSObject {
 
   // MARK: - Session
 
-  func requestPermission() async -> Bool {
+  // Static and nonisolated: it touches no instance state, and calling it
+  // via the instance from a @MainActor class tripped Swift 6 "sending
+  // 'self.voiceEngine' risks causing data races" errors (run #38).
+  static func requestPermission() async -> Bool {
     await AVAudioApplication.requestRecordPermission()
   }
 

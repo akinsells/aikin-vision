@@ -20,9 +20,38 @@ enum BridgeClient {
     return components?.url
   }
 
+  /// Lock-protected holder for a background-task identifier, so the
+  /// expiration handler and the URLSession completion (both off the main
+  /// actor) can end the task without capturing a mutable var — that
+  /// capture was a Swift 6 "sending 'taskID' risks causing data races"
+  /// error in run #38. Ending hops back to the main actor, where
+  /// UIApplication lives.
+  private final class BackgroundTaskBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var identifier: UIBackgroundTaskIdentifier = .invalid
+
+    func set(_ id: UIBackgroundTaskIdentifier) {
+      lock.lock()
+      identifier = id
+      lock.unlock()
+    }
+
+    func end() {
+      lock.lock()
+      let id = identifier
+      identifier = .invalid
+      lock.unlock()
+      guard id != .invalid else { return }
+      Task { @MainActor in
+        UIApplication.shared.endBackgroundTask(id)
+      }
+    }
+  }
+
   /// POST a JPEG frame to the bridge. Fire and forget, but wrapped in a
   /// background task assertion so the upload completes even if the app
   /// has just been backgrounded.
+  @MainActor
   static func postFrame(_ image: UIImage) {
     guard !bridgeKey.isEmpty, let url = url(path: "/frame"),
       let data = image.jpegData(compressionQuality: 0.6)
@@ -32,16 +61,13 @@ enum BridgeClient {
     request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
     request.httpBody = data
     request.timeoutInterval = 10
-    var taskID = UIBackgroundTaskIdentifier.invalid
-    taskID = UIApplication.shared.beginBackgroundTask(withName: "frame-upload") {
-      UIApplication.shared.endBackgroundTask(taskID)
-      taskID = .invalid
+    let box = BackgroundTaskBox()
+    let taskID = UIApplication.shared.beginBackgroundTask(withName: "frame-upload") {
+      box.end()
     }
+    box.set(taskID)
     URLSession.shared.dataTask(with: request) { _, _, _ in
-      if taskID != .invalid {
-        UIApplication.shared.endBackgroundTask(taskID)
-        taskID = .invalid
-      }
+      box.end()
     }.resume()
   }
 

@@ -206,7 +206,7 @@ final class GlassesManager {
     handsFreeVoice = enabled
     Task { @MainActor in
       if enabled {
-        guard await voiceEngine.requestPermission() else {
+        guard await VoiceEngine.requestPermission() else {
           voiceStateText = "mic permission denied"
           handsFreeVoice = false
           return
@@ -220,7 +220,7 @@ final class GlassesManager {
 
   func beginPushToTalk() {
     Task { @MainActor in
-      guard await voiceEngine.requestPermission() else {
+      guard await VoiceEngine.requestPermission() else {
         voiceStateText = "mic permission denied"
         return
       }
